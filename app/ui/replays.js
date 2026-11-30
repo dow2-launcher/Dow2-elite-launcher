@@ -246,6 +246,21 @@ const rpHero = (race, i) => {
   return hs[i] ? lrHeroName(hs[i]) : '';
 };
 const rpMapImg = k => mmapHtml(`${lrAssets()}maps/${encodeURIComponent(String(k || '').toLowerCase())}.png`, rpMapName(k));
+// 1.6.38 (SirItos 30.11.2026): the lobby's name - the pool's replays carry it from the server (lobby_name: the launcher sent it with
+// the file); a file of this computer: the launcher's own note of its lobby's match (lroom.js lrMatchLog) with the same players
+// (two of them, both in a 1v1) that began within 20 minutes of the file's start (its time minus the match's length)
+const rpLobLog = () => { if (!RP.lob) { try { RP.lob = JSON.parse(localStorage.getItem('lobbyMatches') || '[]'); } catch (e) {} if (!Array.isArray(RP.lob)) RP.lob = []; } return RP.lob; };
+function rpLobbyOf(x, kind) {
+  if (kind === 'pool') return x.lobby_name || '';
+  if (!x || x.broken || !x.mtime) return '';
+  const names = new Set((x.players || []).map(p => p.name).filter(Boolean)), start = x.mtime - (x.duration || 0);
+  let best = '', bd = 20 * 60 + 1;
+  for (const e of rpLobLog()) {
+    const d = Math.abs(start - (e && e.t || 0)); if (d >= bd || !e.name) continue;
+    if ((e.names || []).filter(n => names.has(n)).length >= Math.min(2, names.size)) { best = e.name; bd = d; }
+  }
+  return best;
+}
 const rpTeams = pl => {
   const by = {};
   (pl || []).forEach(p => (by[p.team] = by[p.team] || []).push(p));
@@ -414,22 +429,24 @@ function rpRow(x, kind) {
     + (kind === 'pool' && x.mine ? `<span class="tag rp-my" data-tip="${esc(t('rpMyTip'))}">${esc(t('rpMy'))}</span>` : '')
     + (x.sim ? `<span class="tag rp-sim" data-tip="${esc(t('rpSimTip'))}">${RP_SIM_ICO}</span>` : '')
     + (x.views ? `<span class="rp-views" data-tip="${esc(t('rpViewsTip'))}">${RP_EYE}${esc(String(x.views))}</span>` : '');
+  const lob = rpLobbyOf(x, kind);   // 1.6.38: the lobby's name - the row's title (the map's name after it), the card's heading
   if (RP.look === 'cards') {   // the Rooms tab's card: the map on the left, the teams, the foot with the action
     const teams = rpTeams(x.players).map((tm, i) => `<div class="team"><div class="th"><span>${esc(t('rTeamShort', { n: i + 1 }))}</span></div>`
       + tm.map(p => { const hero = rpHero(p.race, p.hero); return `<div class="rp">${raceImg(rpRace(p.race))}${rpNm(p)}${hero ? `<span class="rt">${esc(hero)}</span>` : ''}</div>`; }).join('') + '</div>').join('');
     return `<div class="room rp-card${sel ? ' on' : ''}" ${a}>${rpMapImg(x.map)}<div class="rb">`
-      + `<div class="rh"><span class="rn">${esc(rpMin(x.duration))} · ${esc(rpWhen(kind === 'mine' ? x.mtime : x.uploaded))}</span>${tags}</div>`
+      + `<div class="rh"><span class="rn">${lob ? `<b>${esc(lob)}</b> · ` : ''}${esc(rpMin(x.duration))} · ${esc(rpWhen(kind === 'mine' ? x.mtime : x.uploaded))}</span>${tags}</div>`
       + `<div class="teams">${teams}</div>`
       + `<div class="rfoot2"><span class="rhost">${esc(kind === 'pool' ? [x.author, x.descr].filter(Boolean).join(' · ') : x.file)}</span>${rpAct(x, kind)}</div></div></div>`;
   }
   const teams = rpTeams(x.players).map(tm => `<span class="rp-tm">${tm.map(p => `<span class="rp-p">${raceImg(rpRace(p.race))}${rpNm(p)}</span>`).join('')}</span>`).join('<i class="rp-vs">vs</i>');
   return `<div class="rp-row${sel ? ' on' : ''}" ${a}>${rpMapImg(x.map)}<div class="rp-mid">`
-    + `<div class="rp-r1"><b>${esc(rpMapName(x.map))}</b>${tags}</div><div class="rp-r2">${teams}</div>`
+    + `<div class="rp-r1">${lob ? `<span class="rp-tt"><b>${esc(lob)}</b><span class="rp-mapn">${esc(rpMapName(x.map))}</span></span>` : `<b>${esc(rpMapName(x.map))}</b>`}${tags}</div><div class="rp-r2">${teams}</div>`
     + (kind === 'pool' && x.descr ? `<div class="rp-r3">${esc(x.descr)}</div>` : '') + '</div>'
     + `<div class="rp-end"><em>${esc(rpMin(x.duration))}</em><em>${esc(when)}</em>${rpAct(x, kind)}</div></div>`;
 }
 function rpRender() {
   const list = $('rpList'); if (!list) return;
+  RP.lob = null;   // 1.6.38: the lobbies' notes read again (a match may have ended since)
   const mine = RP.view === 'mine';
   $('rpNote').textContent = t(mine ? 'rpMineNote' : 'rpPoolNote');
   const inf = $('rpInfo'); if (inf) { inf.dataset.tip = $('rpNote').textContent; inf.setAttribute('aria-label', t('rpInfo') + ': ' + inf.dataset.tip); }
@@ -625,7 +642,9 @@ function rpDetail() {
   const rm = RP_CAP_RES.exec(cap0), cap = rm ? cap0.slice(0, rm.index) : cap0;
   const resBox = rm ? (cls ? rpClsBox() : rpResBox(rpResParts(rm[1], rm[2], x.players))) : '';
   // the summary right under the map's name; the report a disclosure at the bottom - a band as the Add-ons' group headings
-  box.innerHTML = `<div class="rp-dtop">${rpMapImg(x.map)}<div class="rp-dh"><div class="rp-dt"><b>${esc(rpMapName(x.map))}</b>${del}</div>${cap ? `<div class="rp-sub">${esc(cap)}</div>` : ''}`
+  // 1.6.38: with the lobby's name known it is the title, the map's name goes under its picture
+  const lob = rpLobbyOf(x, mine ? 'mine' : 'pool') || (meta && meta.lobby_name) || '';
+  box.innerHTML = `<div class="rp-dtop${lob ? ' lob' : ''}">${rpMapImg(x.map)}<div class="rp-dh"><div class="rp-dt"><b>${esc(lob || rpMapName(x.map))}</b>${del}</div>${cap ? `<div class="rp-sub">${esc(cap)}</div>` : ''}`
     + `<div class="rp-tags"><span class="tag">${esc(x.mode || '?')}</span><span class="tag rp-v">${esc(rpVer(x.version))}</span>${mark}</div>`
     + `<div class="rp-kvs">${kv('rpLen', rpMin(x.duration))}${kv('rpRecorded', rpDay(x.recorded))}${mine ? kv('rpActions', x.actions ? String(x.actions) : '') : ''}</div></div></div>`
     + resBox   // 1.6.38: the result under the map's row, centred (the summary's column is ~240 px, the plate needs ~270)
@@ -673,7 +692,7 @@ function rpEditDescr(meta, pid) {
 async function rpUpload(x, btn) {
   const b = btn || $('rpUp'); if (b) { b.disabled = true; b.classList.add('busy'); if (!btn) b.textContent = t('rpUploading'); }
   try {
-    const r = await invoke('replay_upload', { file: x.file });
+    const r = await invoke('replay_upload', { file: x.file, lobby: rpLobbyOf(x, 'mine') || null });   // 1.6.38: + the lobby's name
     if (!r || !r.ok) { toast(rpErr(r), true); rpRender(); return; }
     RP.mine.have[x.id] = r.id;
     RP.pool.items = [];                     // the pool's list is read again when shown

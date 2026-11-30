@@ -137,8 +137,10 @@ pub async fn replay_info(id: String) -> Result<Value, String> {
 }
 
 /// Put an own replay (a file of Playback) into the pool. Needs the Steam sign-in: the player is its author.
+/// 1.6.38: `lobby` - the name of the launcher's lobby the match was played in (a .rec has none; replays.js knows it from its
+/// note of the lobby's start), sent as X-Lobby-Name (UTF-8, percent-encoded); the server keeps it with the match (lobby_name).
 #[tauri::command]
-pub async fn replay_upload(app: AppHandle, file: String) -> Result<Value, String> {
+pub async fn replay_upload(app: AppHandle, file: String, lobby: Option<String>) -> Result<Value, String> {
     let tok = token(&app);
     if tok.is_empty() { return Ok(json!({"ok": false, "error": "auth"})); }
     blocking(move || {
@@ -146,10 +148,14 @@ pub async fn replay_upload(app: AppHandle, file: String) -> Result<Value, String
         let data = std::fs::read(&p).map_err(|e| e.to_string())?;
         if !replay::is_replay(&data) { return Ok(json!({"ok": false, "error": "not_replay"})); }
         if data.len() > 30 * 1024 * 1024 { return Ok(json!({"ok": false, "error": "too_big"})); }
-        let name: String = file.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let pct = |t: &str| -> String { t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() };
+        let name = pct(&file);
+        let lobby: String = lobby.as_deref().unwrap_or("").trim().chars().take(60).collect();
+        let lobby = pct(&lobby);
         crate::reach::call_kind(crate::reach::Kind::HeavyPost, "replay upload", |h| {
             let req = crate::HTTP.post(&format!("{h}/replay/api/upload")).timeout(Duration::from_secs(120))
                 .set("Content-Type", "application/octet-stream").set("X-Filename", &name).set("X-Token", &tok);
+            let req = if lobby.is_empty() { req } else { req.set("X-Lobby-Name", &lobby) };
             match req.send_bytes(&data) {
                 Ok(r) => Ok(serde_json::from_str::<Value>(&r.into_string().unwrap_or_default()).map_err(|e| e.to_string()).map(|mut v| {
                     v["ok"] = json!(true);

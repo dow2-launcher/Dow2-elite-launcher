@@ -135,6 +135,19 @@ function lrErrNote(v) {
   LR.evGone.add(key);
   if ((Date.now() + (LR.skew || 0)) / 1000 - (n.t || 0) < 90 && typeof errBar === 'function') errBar(lrNoteTxt(n));
 }
+// 1.6.38 (SirItos 30.11.2026: the lobby's name in Replays): a .rec has no lobby name - when my lobby's match starts, the launcher
+// notes the lobby's name, the map, who played and watched, and when (localStorage lobbyMatches, the last 100); replays.js finds the
+// game's file of that match by the players and the time it began (rpLobbyOf), and sends the name when the file goes to the pool
+function lrMatchLog(v) {
+  const la = v.launch || {}, k = v.id + ':' + (la.match || la.t || '');
+  if (LR.mlk === k) return;   // the room's answers come every few seconds while it plays: noted once
+  LR.mlk = k;
+  let log = []; try { log = JSON.parse(localStorage.getItem('lobbyMatches') || '[]'); } catch (e) {}
+  if (!Array.isArray(log) || log.some(e => e && e.k === k)) return;
+  const names = (v.slots || []).filter(Boolean).map(s => s.name).concat((v.obs || []).map(o => o.name)).filter(Boolean);
+  log.push({ k, t: Math.round(Date.now() / 1000), name: String(v.name || '').slice(0, 60), map: la.map || v.map || '', names });
+  try { localStorage.setItem('lobbyMatches', JSON.stringify(log.slice(-100))); } catch (e) {}
+}
 function lrSet(v) {
   if (v.now) LR.skew = v.now - Date.now();
   if (LR.room && LR.room.id === v.id && LR.room.state === 'launching' && v.state === 'lobby' && LR.launched) {
@@ -145,6 +158,7 @@ function lrSet(v) {
     if (LR.noRoom || lrNoRoom()) lrNoRoom(false);                     // in a lobby now: a reload asks for it again
     const first = !LR.room || LR.room.id !== v.id;
     if (!LR.room || v.seq >= (LR.room.seq || 0) || first) LR.room = v;
+    if (v.state === 'playing' && v.name) lrMatchLog(v);
     if (first) { LR.pingT = 0; lrCatalog(v.game).then(() => lrRender()); }
     if (v.chat) lcFeed(v); else lcCatchUp(v.cseq);                  // 1.6.17: the lobby's chat (lchat.js) - its feed comes in the answers only
     lrErrNote(v);

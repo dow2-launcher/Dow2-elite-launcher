@@ -1,1 +1,3 @@
 - Replays have a new "Hide the result" checkbox next to "My replays". While it is ticked, the match result is classified under the Inquisition's seal in the replay's summary and in its analysis. "Declassify" reveals it for that replay only. The checkbox does not change the list or the filters, and the launcher remembers it between starts.
+- The match result now has a block of its own under the map: who won, the team, the score and how the match ended.
+- Replays of matches played in a launcher lobby show the lobby's name as their title, with the map's name under its picture. The launcher remembers its lobby when the match starts and sends the name with the replay when you put it on the server.
