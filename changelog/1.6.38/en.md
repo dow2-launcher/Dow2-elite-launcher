@@ -1,0 +1,1 @@
+- Replays have a new "Hide the result" checkbox next to "My replays". While it is ticked, the match result is classified under the Inquisition's seal in the replay's summary and in its analysis. "Declassify" reveals it for that replay only. The checkbox does not change the list or the filters, and the launcher remembers it between starts.
