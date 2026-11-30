@@ -180,3 +180,27 @@
 .rp-delb{flex:none;display:grid;place-items:center;width:30px;height:30px;margin:-4px -4px 0 0;padding:0;border:0;background:none;color:#e5503f;cursor:pointer}
 .rp-delb .ico{width:20px;height:20px;stroke-width:1.9}
 .rp-delb:hover,.rp-delb:focus-visible{color:#ff8f7d;filter:drop-shadow(0 0 6px rgba(255,80,60,.8));outline:none}
+/* 1.6.38 (owner 30.11.2026): "Скрыть итог" by My replays, as it looks; the classified result - the Inquisition's seal, "Match result"
+   over "+++ Classified +++", Declassify at the right behind a dashed line; under the map's row (the summary's column is ~240 px at the
+   default window, the plate needs ~270). Quiet plate, no glow of its own; Declassify lights up on hover as every link button */
+.rp-f2 .rp-clsf{flex:none;white-space:nowrap}
+.rp-cls{display:grid;grid-template-columns:auto minmax(0,auto) auto;align-items:center;gap:0 8px;width:fit-content;max-width:100%;margin:8px 0 2px;
+  padding:3px 0 3px 8px;border:1px dashed #5b4838;background:rgba(0,0,0,.28)}
+.rp-cls .sig{width:12px;height:24px;color:#8f7550}
+.rp-cls-t{display:grid;min-width:0;line-height:1.2}
+.rp-cls-t small{font:400 11.5px var(--fb);color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-cls-t b{font:700 12px var(--fb);letter-spacing:.5px;text-transform:uppercase;color:#a9594a;white-space:nowrap}
+.rp-cls-b{align-self:stretch;padding:0 9px;border:0;border-left:1px dashed #5b4838;border-radius:0;background:none;
+  font:700 11px var(--fb);letter-spacing:.5px;text-transform:uppercase;color:var(--mu);cursor:pointer;transition:color .12s}
+.rp-cls-b:hover,.rp-cls-b:focus-visible{color:#c9f7ea;outline:none;text-shadow:0 0 6px rgba(69,224,192,.35)}   /* as every link button (.lnk, .h-link) */
+.rp-rep .rp-cls{margin:2px 0 10px}
+/* the result's block under the map's row: centred in its row (owner 30.11); open = the result itself, no button, the winners wrap */
+.rp-dtop+.rp-cls{margin-left:auto;margin-right:auto}
+.rp-cls.open{grid-template-columns:auto minmax(0,1fr);padding-right:12px}
+.rp-cls.open .rp-cls-t b{font-size:13px;letter-spacing:0;text-transform:none;white-space:normal;color:#d9c9a0}
+.rp-cls-t em{font:400 11.5px var(--fb);font-style:normal;color:var(--mu)}
+/* 1.6.38 (SirItos 30.11): the lobby's name as the title - the row: the map's name after it, smaller; the detail: under the picture */
+.rp-r1 .rp-tt{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--mu)}   /* one line cut at its end: the lobby's name first, the map's the rest */
+.rp-r1 .rp-mapn{margin-left:8px;font:400 12.5px var(--fb);color:var(--mu)}
+.rp-dtop.lob .mmap span{display:block;padding:3px 4px 4px;border-top:1px solid var(--ln);font:600 12.5px/1.2 var(--fh);color:#d8d0bc;text-align:center}
+.rp-card .rn b{font-weight:700}

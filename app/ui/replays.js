@@ -174,6 +174,25 @@ Object.assign(T.de, { rpOnlyMine: 'Meine Wiederholungen', rpOnlyMineTip: 'Nur di
   rpDelete: 'Löschen', rpDeleteTip: 'Die Datei der Wiederholung von diesem Rechner löschen', rpDelAsk: 'Wiederholung löschen?', rpDelText: 'Die Datei {file} wird aus dem Wiederholungsordner des Spiels gelöscht.',
   rpDelSrv: 'Seine Kopie auf dem Server bleibt unter Alle Wiederholungen.', rpDeleted: 'Wiederholung gelöscht: {file}' });
 
+// 1.6.38 (owner 30.11.2026): "Скрыть итог" by the filters - a setting, not a filter (the list stays, Reset leaves it, kept between
+// starts): the replay's result is classified - the summary's "result: ..." and the analysis' last part (Result: the end, the
+// surrender, the exact result or the guess) under the Inquisition's seal, until Declassify (this replay only). Tiers stay.
+Object.assign(T.en, { rpHideRes: 'Hide the result', rpHideResTip: 'Do not show who won: the result in the replay\'s summary and in its analysis stays classified until you press Declassify',
+  rpResult: 'Match result', rpClassified: '+++ Classified +++', rpDeclassify: 'Declassify', rpClsSite: 'The site shows the match result.',
+  rpResWin: 'Victory: {names}', rpResLikely: 'Likely victory: {names}', rpResConf: 'confidence: {c}', rpResNotEnd: 'Not played to the end' });
+Object.assign(T.ru, { rpHideRes: 'Скрыть итог', rpHideResTip: 'Не показывать, кто победил: итог в описании реплея и в разборе засекречен, пока не нажмёте «Рассекретить»',
+  rpResult: 'Результат матча', rpClassified: '+++ Засекречено +++', rpDeclassify: 'Рассекретить', rpClsSite: 'На сайте итог матча виден.',
+  rpResWin: 'Победа: {names}', rpResLikely: 'Вероятная победа: {names}', rpResConf: 'уверенность: {c}', rpResNotEnd: 'Не доиграно' });
+Object.assign(T.es, { rpHideRes: 'Ocultar el resultado', rpHideResTip: 'No mostrar quién ganó: el resultado en el resumen de la repetición y en su análisis queda clasificado hasta que pulses Desclasificar',
+  rpResult: 'Resultado de la partida', rpClassified: '+++ Clasificado +++', rpDeclassify: 'Desclasificar', rpClsSite: 'La web muestra el resultado de la partida.',
+  rpResWin: 'Victoria: {names}', rpResLikely: 'Victoria probable: {names}', rpResConf: 'confianza: {c}', rpResNotEnd: 'No se jugó hasta el final' });
+Object.assign(T.fr, { rpHideRes: 'Masquer le résultat', rpHideResTip: 'Ne pas montrer qui a gagné : le résultat dans le résumé de la rediffusion et dans son analyse reste classifié jusqu\'à ce que tu appuies sur Déclassifier',
+  rpResult: 'Résultat de la partie', rpClassified: '+++ Classifié +++', rpDeclassify: 'Déclassifier', rpClsSite: 'Le site montre le résultat de la partie.',
+  rpResWin: 'Victoire : {names}', rpResLikely: 'Victoire probable : {names}', rpResConf: 'confiance : {c}', rpResNotEnd: 'Pas jouée jusqu\'au bout' });
+Object.assign(T.de, { rpHideRes: 'Ergebnis verbergen', rpHideResTip: 'Nicht zeigen, wer gewonnen hat: das Ergebnis in der Zusammenfassung der Wiederholung und in ihrer Analyse bleibt geheim, bis du Freigeben drückst',
+  rpResult: 'Spielergebnis', rpClassified: '+++ Geheim +++', rpDeclassify: 'Freigeben', rpClsSite: 'Die Website zeigt das Spielergebnis.',
+  rpResWin: 'Sieg: {names}', rpResLikely: 'Wahrscheinlicher Sieg: {names}', rpResConf: 'Sicherheit: {c}', rpResNotEnd: 'Nicht zu Ende gespielt' });
+
 // ---- state ----
 const RP = {
   view: 'mine', loaded: false,
@@ -185,9 +204,11 @@ const RP = {
   f: { q: '', mode: 'all', players: 'all', version: 'all', races: [], played: false },   // played: "My replays" (1.6.16)
   myPid: undefined,   // my Relic profile id (the server's me_pid; null: not known), for the own files
   steams: {}, steamAsked: new Set(),   // 1.6.28: Relic profile id -> SteamID of the own files' players (replays_steams), the ids asked
+  cls: false, open: new Set(),   // 1.6.38: "Скрыть итог" on; the replays declassified since the launcher started
 };
 try { Object.assign(RP.f, JSON.parse(localStorage.getItem('replaysFilter') || '{}')); } catch (e) {}
 try { if (localStorage.getItem('replaysLook') === 'cards') RP.look = 'cards'; } catch (e) {}
+try { RP.cls = localStorage.getItem('replaysNoSpoil') === '1'; } catch (e) {}
 if (!Array.isArray(RP.f.races)) RP.f.races = [];
 // 1.6.3 (owner 13.11.2026): DoW II has no 4v4, and "Players" went (the mode says it) - an old saved filter of them is dropped
 if (!['all', '1v1', '2v2', '3v3'].includes(RP.f.mode)) RP.f.mode = 'all';
@@ -225,6 +246,21 @@ const rpHero = (race, i) => {
   return hs[i] ? lrHeroName(hs[i]) : '';
 };
 const rpMapImg = k => mmapHtml(`${lrAssets()}maps/${encodeURIComponent(String(k || '').toLowerCase())}.png`, rpMapName(k));
+// 1.6.38 (SirItos 30.11.2026): the lobby's name - the pool's replays carry it from the server (lobby_name: the launcher sent it with
+// the file); a file of this computer: the launcher's own note of its lobby's match (lroom.js lrMatchLog) with the same players
+// (two of them, both in a 1v1) that began within 20 minutes of the file's start (its time minus the match's length)
+const rpLobLog = () => { if (!RP.lob) { try { RP.lob = JSON.parse(localStorage.getItem('lobbyMatches') || '[]'); } catch (e) {} if (!Array.isArray(RP.lob)) RP.lob = []; } return RP.lob; };
+function rpLobbyOf(x, kind) {
+  if (kind === 'pool') return x.lobby_name || '';
+  if (!x || x.broken || !x.mtime) return '';
+  const names = new Set((x.players || []).map(p => p.name).filter(Boolean)), start = x.mtime - (x.duration || 0);
+  let best = '', bd = 20 * 60 + 1;
+  for (const e of rpLobLog()) {
+    const d = Math.abs(start - (e && e.t || 0)); if (d >= bd || !e.name) continue;
+    if ((e.names || []).filter(n => names.has(n)).length >= Math.min(2, names.size)) { best = e.name; bd = d; }
+  }
+  return best;
+}
 const rpTeams = pl => {
   const by = {};
   (pl || []).forEach(p => (by[p.team] = by[p.team] || []).push(p));
@@ -289,6 +325,8 @@ function rpFilters() {
     + `<span class="rp-races" role="group" aria-label="${esc(t('rpRaces'))}">${RP_RACES.map(r => `<button class="rp-race${f.races.includes(r) ? ' on' : ''}" data-race="${r}" aria-pressed="${f.races.includes(r)}" data-tip="${esc(t('race_' + r))}" aria-label="${esc(t('race_' + r))}">${raceImg(r).replace(/ title="[^"]*"/, '')}</button>`).join('')}</span>`
     // 1.6.16 (owner 16.11.2026): "My replays" - the matches I played in, both tabs, signed in
     + `<label class="chk rp-mine${rpSigned() ? '' : ' off'}" data-tip="${esc(t(rpSigned() ? 'rpOnlyMineTip' : 'rpOnlyMineIn'))}"><input type="checkbox" id="rpMineF"${f.played && rpSigned() ? ' checked' : ''}${rpSigned() ? '' : ' disabled'}><span>${esc(t('rpOnlyMine'))}</span></label>`
+    // 1.6.38 (owner 30.11.2026): "Скрыть итог" - next to My replays, as it looks; a setting: the list does not change
+    + `<label class="chk rp-clsf" data-tip="${esc(t('rpHideResTip'))}"><input type="checkbox" id="rpClsF"${RP.cls ? ' checked' : ''}><span>${esc(t('rpHideRes'))}</span></label>`
     + '</div>';
   $('rpReset').classList.toggle('hidden', !rpActive());   // 1.6.3: Reset in the header, by the (i) - the two lines of the filters stay as wide
   const changed = () => { rpSaveF(); rpFilters(); if (RP.view === 'pool') rpLoadPool(true); else { RP.mine.page = 0; rpRender(); } };
@@ -298,6 +336,7 @@ function rpFilters() {
   });
   $('rpVer').onchange = e => { f.version = e.target.value; changed(); };
   $('rpMineF').onchange = e => { f.played = e.target.checked; changed(); if (f.played && RP.view === 'mine') rpMyPid(); };
+  $('rpClsF').onchange = e => { RP.cls = e.target.checked; RP.open.clear(); try { localStorage.setItem('replaysNoSpoil', RP.cls ? '1' : '0'); } catch (x) {} rpDetail(); };
   $('rpReset').onclick = () => { Object.assign(f, { q: '', mode: 'all', players: 'all', version: 'all', races: [], played: false }); changed(); };
   let qt = 0;
   $('rpQ').oninput = e => {          // typing: the list follows, the box itself is not redrawn (the cursor stays)
@@ -390,22 +429,24 @@ function rpRow(x, kind) {
     + (kind === 'pool' && x.mine ? `<span class="tag rp-my" data-tip="${esc(t('rpMyTip'))}">${esc(t('rpMy'))}</span>` : '')
     + (x.sim ? `<span class="tag rp-sim" data-tip="${esc(t('rpSimTip'))}">${RP_SIM_ICO}</span>` : '')
     + (x.views ? `<span class="rp-views" data-tip="${esc(t('rpViewsTip'))}">${RP_EYE}${esc(String(x.views))}</span>` : '');
+  const lob = rpLobbyOf(x, kind);   // 1.6.38: the lobby's name - the row's title (the map's name after it), the card's heading
   if (RP.look === 'cards') {   // the Rooms tab's card: the map on the left, the teams, the foot with the action
     const teams = rpTeams(x.players).map((tm, i) => `<div class="team"><div class="th"><span>${esc(t('rTeamShort', { n: i + 1 }))}</span></div>`
       + tm.map(p => { const hero = rpHero(p.race, p.hero); return `<div class="rp">${raceImg(rpRace(p.race))}${rpNm(p)}${hero ? `<span class="rt">${esc(hero)}</span>` : ''}</div>`; }).join('') + '</div>').join('');
     return `<div class="room rp-card${sel ? ' on' : ''}" ${a}>${rpMapImg(x.map)}<div class="rb">`
-      + `<div class="rh"><span class="rn">${esc(rpMin(x.duration))} · ${esc(rpWhen(kind === 'mine' ? x.mtime : x.uploaded))}</span>${tags}</div>`
+      + `<div class="rh"><span class="rn">${lob ? `<b>${esc(lob)}</b> · ` : ''}${esc(rpMin(x.duration))} · ${esc(rpWhen(kind === 'mine' ? x.mtime : x.uploaded))}</span>${tags}</div>`
       + `<div class="teams">${teams}</div>`
       + `<div class="rfoot2"><span class="rhost">${esc(kind === 'pool' ? [x.author, x.descr].filter(Boolean).join(' · ') : x.file)}</span>${rpAct(x, kind)}</div></div></div>`;
   }
   const teams = rpTeams(x.players).map(tm => `<span class="rp-tm">${tm.map(p => `<span class="rp-p">${raceImg(rpRace(p.race))}${rpNm(p)}</span>`).join('')}</span>`).join('<i class="rp-vs">vs</i>');
   return `<div class="rp-row${sel ? ' on' : ''}" ${a}>${rpMapImg(x.map)}<div class="rp-mid">`
-    + `<div class="rp-r1"><b>${esc(rpMapName(x.map))}</b>${tags}</div><div class="rp-r2">${teams}</div>`
+    + `<div class="rp-r1">${lob ? `<span class="rp-tt"><b>${esc(lob)}</b><span class="rp-mapn">${esc(rpMapName(x.map))}</span></span>` : `<b>${esc(rpMapName(x.map))}</b>`}${tags}</div><div class="rp-r2">${teams}</div>`
     + (kind === 'pool' && x.descr ? `<div class="rp-r3">${esc(x.descr)}</div>` : '') + '</div>'
     + `<div class="rp-end"><em>${esc(rpMin(x.duration))}</em><em>${esc(when)}</em>${rpAct(x, kind)}</div></div>`;
 }
 function rpRender() {
   const list = $('rpList'); if (!list) return;
+  RP.lob = null;   // 1.6.38: the lobbies' notes read again (a match may have ended since)
   const mine = RP.view === 'mine';
   $('rpNote').textContent = t(mine ? 'rpMineNote' : 'rpPoolNote');
   const inf = $('rpInfo'); if (inf) { inf.dataset.tip = $('rpNote').textContent; inf.setAttribute('aria-label', t('rpInfo') + ': ' + inf.dataset.tip); }
@@ -512,6 +553,37 @@ function rpMd(md) {
   return out.join('');
 }
 
+// 1.6.38: the match result as a block of its own under the map's row, centred (owner 30.11.2026) - the summary loses its
+// "result: ..." / "likely winner: ..." (the server's caption_show ends with it) always. Open: the seal, "Match result", the winners
+// and the team as the lists below number it (the server counts from 0: its "team 1 (Red)" is our Team 2), the score and how it
+// ended. Classified ("Скрыть итог"): "+++ Classified +++" with Declassify at the right; the analysis' last part "## Итог" /
+// "## Result" (up to the next part, the match's chat) under the same plate.
+const RP_CAP_RES = / · (итог|result|вероятный победитель|likely winner): (.*)$/i;
+function rpResParts(kind, txt, players) {
+  const s = txt.replace(/\s*\[(по прогону реплея|from the replay run)\]\s*$/, '').trim();
+  const keys = [...new Set((players || []).map(p => String(p.team)))].sort(), no = tm => keys.indexOf(String(tm)) + 1;
+  let m;
+  if (/^(вероятный|likely)/i.test(kind)) {   // the analysis' guess (no exact result yet): "X, Y (high) - the exact result will appear ..."
+    m = /^(.*) \((высокая|средняя|низкая|high|medium|low)\)(?: [—-] (.*))?$/.exec(s);
+    return m ? { main: t('rpResLikely', { names: m[1] }), sub: [t('rpResConf', { c: m[2] }), m[3]] } : { main: s, sub: [] };
+  }
+  m = /^(?:Победа|Victory): (?:команда|team) (\d+) \([^)]*\) \((?:игроки )?(.*)\) [—-] (.*)$/.exec(s);
+  if (m) return { main: t('rpResWin', { names: m[2] }), sub: [no(m[1]) ? t('rpTeam', { n: no(m[1]) }) : '', m[3].replace(/ \(([^)]*)\)$/, ' · $1')] };
+  m = /^(?:Не доиграно|Not played to the end) \(([^)]*)\)(?:,| [—-])?\s*(.*)$/.exec(s);
+  if (m) return { main: t('rpResNotEnd'), sub: [m[1], m[2]] };
+  return { main: s, sub: [] };
+}
+const rpResBox = r => { const sub = r.sub.filter(Boolean).join(' · ');
+  return `<div class="rp-cls open"><i class="sig s-inq" aria-hidden="true"></i><span class="rp-cls-t"><small>${esc(t('rpResult'))}</small>`
+    + `<b>${esc(r.main)}</b>${sub ? `<em>${esc(sub)}</em>` : ''}</span></div>`; };
+const rpClsBox = () => `<div class="rp-cls"><i class="sig s-inq" aria-hidden="true"></i><span class="rp-cls-t"><small>${esc(t('rpResult'))}</small>`
+  + `<b>${esc(t('rpClassified'))}</b></span><button class="rp-cls-b" data-cls="1">${esc(t('rpDeclassify'))}</button></div>`;
+function rpMdCls(md) {
+  const m = /^##\s+(Итог|Result)\s*$/m.exec(md); if (!m) return rpMd(md);
+  const end = m.index + m[0].length, rest = md.slice(end), nx = /^##\s/m.exec(rest);
+  return rpMd(md.slice(0, end)) + rpClsBox() + (nx ? rpMd(rest.slice(nx.index)) : '');
+}
+
 // ---- the detail pane ----
 function rpDetail() {
   const box = $('rpDet'); if (!box) return;
@@ -561,17 +633,24 @@ function rpDetail() {
   // 1.6.4: the site's match player - every squad second by second from the game's own simulation; 1.6.6: not run yet - the site
   // puts it in the runner's queue (#sim) and shows the match when it is ready
   const sim = !!pid && !!((RP.det && RP.det.pid === pid && RP.det.meta && RP.det.meta.sim) || (!mine && x.sim));
-  if (sim) acts += ab('rpSim', MAP, t('rpOnMap'), t('rpWatchTip'));
-  else if (pid && ((RP.det && RP.det.pid === pid && RP.det.meta && RP.det.meta.sim_ok) || (!mine && x.sim_ok))) acts += ab('rpSim', MAP, t('rpOnMap'), t('rpDeepTip'));
+  // 1.6.38: "Скрыть итог" - classified until Declassify; the site (On the map) still shows the result: its tip says so
+  const clsKey = pid || (mine ? x.file : x.id), cls = RP.cls && !RP.open.has(clsKey), siteTip = cls ? ' ' + t('rpClsSite') : '';
+  if (sim) acts += ab('rpSim', MAP, t('rpOnMap'), t('rpWatchTip') + siteTip);
+  else if (pid && ((RP.det && RP.det.pid === pid && RP.det.meta && RP.det.meta.sim_ok) || (!mine && x.sim_ok))) acts += ab('rpSim', MAP, t('rpOnMap'), t('rpDeepTip') + siteTip);
   const rep = RP.det && RP.det.pid === pid ? (lang === 'ru' ? RP.det.report : RP.det.report_en) || '' : '';
-  const cap = RP.det && RP.det.pid === pid ? (lang === 'ru' ? RP.det.caption : RP.det.caption_en) || '' : (x.caption || '');
+  const cap0 = RP.det && RP.det.pid === pid ? (lang === 'ru' ? RP.det.caption : RP.det.caption_en) || '' : (x.caption || '');
+  const rm = RP_CAP_RES.exec(cap0), cap = rm ? cap0.slice(0, rm.index) : cap0;
+  const resBox = rm ? (cls ? rpClsBox() : rpResBox(rpResParts(rm[1], rm[2], x.players))) : '';
   // the summary right under the map's name; the report a disclosure at the bottom - a band as the Add-ons' group headings
-  box.innerHTML = `<div class="rp-dtop">${rpMapImg(x.map)}<div class="rp-dh"><div class="rp-dt"><b>${esc(rpMapName(x.map))}</b>${del}</div>${cap ? `<div class="rp-sub">${esc(cap)}</div>` : ''}`
+  // 1.6.38: with the lobby's name known it is the title, the map's name goes under its picture
+  const lob = rpLobbyOf(x, mine ? 'mine' : 'pool') || (meta && meta.lobby_name) || '';
+  box.innerHTML = `<div class="rp-dtop${lob ? ' lob' : ''}">${rpMapImg(x.map)}<div class="rp-dh"><div class="rp-dt"><b>${esc(lob || rpMapName(x.map))}</b>${del}</div>${cap ? `<div class="rp-sub">${esc(cap)}</div>` : ''}`
     + `<div class="rp-tags"><span class="tag">${esc(x.mode || '?')}</span><span class="tag rp-v">${esc(rpVer(x.version))}</span>${mark}</div>`
     + `<div class="rp-kvs">${kv('rpLen', rpMin(x.duration))}${kv('rpRecorded', rpDay(x.recorded))}${mine ? kv('rpActions', x.actions ? String(x.actions) : '') : ''}</div></div></div>`
+    + resBox   // 1.6.38: the result under the map's row, centred (the summary's column is ~240 px, the plate needs ~270)
     + `<div class="rp-acts">${acts}</div>`
     + `<div class="rp-teams">${teams}</div>${obs}${pool}`
-    + (pid ? (rep ? `<div class="rp-sec rp-repsec"><button class="rp-band" id="rpRepT" aria-expanded="false"><span>${esc(t('rpReport'))}</span><small>${esc(t('rpReportSub'))}</small><b class="chev"></b></button><div class="rp-rep hidden" id="rpRep">${rpMd(rep)}</div></div>`
+    + (pid ? (rep ? `<div class="rp-sec rp-repsec"><button class="rp-band" id="rpRepT" aria-expanded="false"><span>${esc(t('rpReport'))}</span><small>${esc(t('rpReportSub'))}</small><b class="chev"></b></button><div class="rp-rep hidden" id="rpRep">${cls ? rpMdCls(rep) : rpMd(rep)}</div></div>`
                   : (RP.det && RP.det.pid === pid && !RP.det.error ? `<div class="note">${esc(t('rpReportWait'))}</div>` : '')) : '');
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   rpBindNames(box);
@@ -583,6 +662,13 @@ function rpDetail() {
   on('rpSrc', () => invoke('open_url', { url: meta.src_link }).catch(() => {}));
   on('rpSim', () => invoke('open_url', { url: siteUrl(`/replay/r/${pid}?lang=${lang === 'ru' ? 'ru' : 'en'}#sim`) }).catch(() => {}));
   on('rpEdit', () => rpEditDescr(meta, pid));
+  // Declassify: this replay's result shown; pressed inside the analysis, the analysis stays open where it was
+  box.querySelectorAll('[data-cls]').forEach(b => b.onclick = () => {
+    const r0 = $('rpRep'), wasOpen = !!r0 && !r0.classList.contains('hidden'), top = box.scrollTop;
+    RP.open.add(clsKey); rpDetail();
+    const r = $('rpRep'), bt = $('rpRepT');
+    if (wasOpen && r && bt) { r.classList.remove('hidden'); bt.classList.add('on'); bt.setAttribute('aria-expanded', 'true'); box.scrollTop = top; }
+  });
   on('rpRepT', () => { const r = $('rpRep'), b = $('rpRepT'), o = r.classList.toggle('hidden') === false; b.setAttribute('aria-expanded', String(o)); b.classList.toggle('on', o); if (o) b.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
 }
 function rpEditDescr(meta, pid) {
@@ -606,7 +692,7 @@ function rpEditDescr(meta, pid) {
 async function rpUpload(x, btn) {
   const b = btn || $('rpUp'); if (b) { b.disabled = true; b.classList.add('busy'); if (!btn) b.textContent = t('rpUploading'); }
   try {
-    const r = await invoke('replay_upload', { file: x.file });
+    const r = await invoke('replay_upload', { file: x.file, lobby: rpLobbyOf(x, 'mine') || null });   // 1.6.38: + the lobby's name
     if (!r || !r.ok) { toast(rpErr(r), true); rpRender(); return; }
     RP.mine.have[x.id] = r.id;
     RP.pool.items = [];                     // the pool's list is read again when shown
