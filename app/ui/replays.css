@@ -194,3 +194,8 @@
   font:700 11px var(--fb);letter-spacing:.5px;text-transform:uppercase;color:var(--mu);cursor:pointer;transition:color .12s}
 .rp-cls-b:hover,.rp-cls-b:focus-visible{color:#e6dcc4;outline:none}
 .rp-rep .rp-cls{margin:2px 0 10px}
+/* the result's block under the map's row: centred in its row (owner 30.11); open = the result itself, no button, the winners wrap */
+.rp-dtop+.rp-cls{margin-left:auto;margin-right:auto}
+.rp-cls.open{grid-template-columns:auto minmax(0,1fr);padding-right:12px}
+.rp-cls.open .rp-cls-t b{font-size:13px;letter-spacing:0;text-transform:none;white-space:normal;color:#d9c9a0}
+.rp-cls-t em{font:400 11.5px var(--fb);font-style:normal;color:var(--mu)}

@@ -178,15 +178,20 @@ Object.assign(T.de, { rpOnlyMine: 'Meine Wiederholungen', rpOnlyMineTip: 'Nur di
 // starts): the replay's result is classified - the summary's "result: ..." and the analysis' last part (Result: the end, the
 // surrender, the exact result or the guess) under the Inquisition's seal, until Declassify (this replay only). Tiers stay.
 Object.assign(T.en, { rpHideRes: 'Hide the result', rpHideResTip: 'Do not show who won: the result in the replay\'s summary and in its analysis stays classified until you press Declassify',
-  rpResult: 'Match result', rpClassified: '+++ Classified +++', rpDeclassify: 'Declassify', rpClsSite: 'The site shows the match result.' });
+  rpResult: 'Match result', rpClassified: '+++ Classified +++', rpDeclassify: 'Declassify', rpClsSite: 'The site shows the match result.',
+  rpResWin: 'Victory: {names}', rpResLikely: 'Likely victory: {names}', rpResConf: 'confidence: {c}', rpResNotEnd: 'Not played to the end' });
 Object.assign(T.ru, { rpHideRes: 'Скрыть итог', rpHideResTip: 'Не показывать, кто победил: итог в описании реплея и в разборе засекречен, пока не нажмёте «Рассекретить»',
-  rpResult: 'Результат матча', rpClassified: '+++ Засекречено +++', rpDeclassify: 'Рассекретить', rpClsSite: 'На сайте итог матча виден.' });
+  rpResult: 'Результат матча', rpClassified: '+++ Засекречено +++', rpDeclassify: 'Рассекретить', rpClsSite: 'На сайте итог матча виден.',
+  rpResWin: 'Победа: {names}', rpResLikely: 'Вероятная победа: {names}', rpResConf: 'уверенность: {c}', rpResNotEnd: 'Не доиграно' });
 Object.assign(T.es, { rpHideRes: 'Ocultar el resultado', rpHideResTip: 'No mostrar quién ganó: el resultado en el resumen de la repetición y en su análisis queda clasificado hasta que pulses Desclasificar',
-  rpResult: 'Resultado de la partida', rpClassified: '+++ Clasificado +++', rpDeclassify: 'Desclasificar', rpClsSite: 'La web muestra el resultado de la partida.' });
+  rpResult: 'Resultado de la partida', rpClassified: '+++ Clasificado +++', rpDeclassify: 'Desclasificar', rpClsSite: 'La web muestra el resultado de la partida.',
+  rpResWin: 'Victoria: {names}', rpResLikely: 'Victoria probable: {names}', rpResConf: 'confianza: {c}', rpResNotEnd: 'No se jugó hasta el final' });
 Object.assign(T.fr, { rpHideRes: 'Masquer le résultat', rpHideResTip: 'Ne pas montrer qui a gagné : le résultat dans le résumé de la rediffusion et dans son analyse reste classifié jusqu\'à ce que tu appuies sur Déclassifier',
-  rpResult: 'Résultat de la partie', rpClassified: '+++ Classifié +++', rpDeclassify: 'Déclassifier', rpClsSite: 'Le site montre le résultat de la partie.' });
+  rpResult: 'Résultat de la partie', rpClassified: '+++ Classifié +++', rpDeclassify: 'Déclassifier', rpClsSite: 'Le site montre le résultat de la partie.',
+  rpResWin: 'Victoire : {names}', rpResLikely: 'Victoire probable : {names}', rpResConf: 'confiance : {c}', rpResNotEnd: 'Pas jouée jusqu\'au bout' });
 Object.assign(T.de, { rpHideRes: 'Ergebnis verbergen', rpHideResTip: 'Nicht zeigen, wer gewonnen hat: das Ergebnis in der Zusammenfassung der Wiederholung und in ihrer Analyse bleibt geheim, bis du Freigeben drückst',
-  rpResult: 'Spielergebnis', rpClassified: '+++ Geheim +++', rpDeclassify: 'Freigeben', rpClsSite: 'Die Website zeigt das Spielergebnis.' });
+  rpResult: 'Spielergebnis', rpClassified: '+++ Geheim +++', rpDeclassify: 'Freigeben', rpClsSite: 'Die Website zeigt das Spielergebnis.',
+  rpResWin: 'Sieg: {names}', rpResLikely: 'Wahrscheinlicher Sieg: {names}', rpResConf: 'Sicherheit: {c}', rpResNotEnd: 'Nicht zu Ende gespielt' });
 
 // ---- state ----
 const RP = {
@@ -531,10 +536,29 @@ function rpMd(md) {
   return out.join('');
 }
 
-// 1.6.38: the classified result - the Inquisition's seal, "Match result" over "+++ Classified +++", Declassify at the right. The
-// summary loses its "result: ..." / "likely winner: ..." (the server's caption_show ends with it); the analysis its last part
-// "## Итог" / "## Result" (up to the next part, the match's chat)
-const RP_CAP_RES = / · (итог|result|вероятный победитель|likely winner): .*$/i;
+// 1.6.38: the match result as a block of its own under the map's row, centred (owner 30.11.2026) - the summary loses its
+// "result: ..." / "likely winner: ..." (the server's caption_show ends with it) always. Open: the seal, "Match result", the winners
+// and the team as the lists below number it (the server counts from 0: its "team 1 (Red)" is our Team 2), the score and how it
+// ended. Classified ("Скрыть итог"): "+++ Classified +++" with Declassify at the right; the analysis' last part "## Итог" /
+// "## Result" (up to the next part, the match's chat) under the same plate.
+const RP_CAP_RES = / · (итог|result|вероятный победитель|likely winner): (.*)$/i;
+function rpResParts(kind, txt, players) {
+  const s = txt.replace(/\s*\[(по прогону реплея|from the replay run)\]\s*$/, '').trim();
+  const keys = [...new Set((players || []).map(p => String(p.team)))].sort(), no = tm => keys.indexOf(String(tm)) + 1;
+  let m;
+  if (/^(вероятный|likely)/i.test(kind)) {   // the analysis' guess (no exact result yet): "X, Y (high) - the exact result will appear ..."
+    m = /^(.*) \((высокая|средняя|низкая|high|medium|low)\)(?: [—-] (.*))?$/.exec(s);
+    return m ? { main: t('rpResLikely', { names: m[1] }), sub: [t('rpResConf', { c: m[2] }), m[3]] } : { main: s, sub: [] };
+  }
+  m = /^(?:Победа|Victory): (?:команда|team) (\d+) \([^)]*\) \((?:игроки )?(.*)\) [—-] (.*)$/.exec(s);
+  if (m) return { main: t('rpResWin', { names: m[2] }), sub: [no(m[1]) ? t('rpTeam', { n: no(m[1]) }) : '', m[3].replace(/ \(([^)]*)\)$/, ' · $1')] };
+  m = /^(?:Не доиграно|Not played to the end) \(([^)]*)\)(?:,| [—-])?\s*(.*)$/.exec(s);
+  if (m) return { main: t('rpResNotEnd'), sub: [m[1], m[2]] };
+  return { main: s, sub: [] };
+}
+const rpResBox = r => { const sub = r.sub.filter(Boolean).join(' · ');
+  return `<div class="rp-cls open"><i class="sig s-inq" aria-hidden="true"></i><span class="rp-cls-t"><small>${esc(t('rpResult'))}</small>`
+    + `<b>${esc(r.main)}</b>${sub ? `<em>${esc(sub)}</em>` : ''}</span></div>`; };
 const rpClsBox = () => `<div class="rp-cls"><i class="sig s-inq" aria-hidden="true"></i><span class="rp-cls-t"><small>${esc(t('rpResult'))}</small>`
   + `<b>${esc(t('rpClassified'))}</b></span><button class="rp-cls-b" data-cls="1">${esc(t('rpDeclassify'))}</button></div>`;
 function rpMdCls(md) {
@@ -598,12 +622,13 @@ function rpDetail() {
   else if (pid && ((RP.det && RP.det.pid === pid && RP.det.meta && RP.det.meta.sim_ok) || (!mine && x.sim_ok))) acts += ab('rpSim', MAP, t('rpOnMap'), t('rpDeepTip') + siteTip);
   const rep = RP.det && RP.det.pid === pid ? (lang === 'ru' ? RP.det.report : RP.det.report_en) || '' : '';
   const cap0 = RP.det && RP.det.pid === pid ? (lang === 'ru' ? RP.det.caption : RP.det.caption_en) || '' : (x.caption || '');
-  const cap = cls ? cap0.replace(RP_CAP_RES, '') : cap0, capCls = cap !== cap0;
+  const rm = RP_CAP_RES.exec(cap0), cap = rm ? cap0.slice(0, rm.index) : cap0;
+  const resBox = rm ? (cls ? rpClsBox() : rpResBox(rpResParts(rm[1], rm[2], x.players))) : '';
   // the summary right under the map's name; the report a disclosure at the bottom - a band as the Add-ons' group headings
   box.innerHTML = `<div class="rp-dtop">${rpMapImg(x.map)}<div class="rp-dh"><div class="rp-dt"><b>${esc(rpMapName(x.map))}</b>${del}</div>${cap ? `<div class="rp-sub">${esc(cap)}</div>` : ''}`
     + `<div class="rp-tags"><span class="tag">${esc(x.mode || '?')}</span><span class="tag rp-v">${esc(rpVer(x.version))}</span>${mark}</div>`
     + `<div class="rp-kvs">${kv('rpLen', rpMin(x.duration))}${kv('rpRecorded', rpDay(x.recorded))}${mine ? kv('rpActions', x.actions ? String(x.actions) : '') : ''}</div></div></div>`
-    + (capCls ? rpClsBox() : '')   // 1.6.38: the classified result under the map's row (the summary's column is too narrow for it)
+    + resBox   // 1.6.38: the result under the map's row, centred (the summary's column is ~240 px, the plate needs ~270)
     + `<div class="rp-acts">${acts}</div>`
     + `<div class="rp-teams">${teams}</div>${obs}${pool}`
     + (pid ? (rep ? `<div class="rp-sec rp-repsec"><button class="rp-band" id="rpRepT" aria-expanded="false"><span>${esc(t('rpReport'))}</span><small>${esc(t('rpReportSub'))}</small><b class="chev"></b></button><div class="rp-rep hidden" id="rpRep">${cls ? rpMdCls(rep) : rpMd(rep)}</div></div>`
