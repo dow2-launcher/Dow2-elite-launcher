@@ -22,6 +22,11 @@
 //! reads a stream. 1.6.19 (Malum 16.11.2026): a host whose LONG connection dies on this line (the stream cut twice within minutes,
 //! a stream cut by the connection test) is set aside for SET_ASIDE_SECS: after every host that answered whatever its time, the
 //! mark kept through checks and in the settings over a restart.
+//! 1.6.39 (owner 04.12.2026): the check drives the SAME traffic as the data. A DPI that cuts long TLS streams lets a short GET
+//! through: the 64 KB read passes while the chat's stream dies minutes later, so the check kept picking a blocked mirror. After
+//! the fast read, every API host that answered holds the real SSE stream (/ladder/api/c/stream, as stream.rs) open for
+//! PROBE_STREAM_SECS; a way that cuts the stream cuts the check too, and the host is set aside at once - the failover no longer
+//! waits for the live stream to die twice.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -410,7 +415,86 @@ fn probe(h: &Host) -> Probe {
     }
 }
 
-/// Check every host at once; the new order is kept.
+/// The check's second stage (owner 04.12.2026): how long the real stream is held open. Malum's DPI stops long connections
+/// after 2-5 min (16.11.2026) - the hold covers that window; the data (the chat's stream) lives for hours, so a way that
+/// carries this hold carries the stream. Half of RECHECK_SECS: one extra stream connection per host while it runs
+/// (the server's cap is 1000, stream.py; the trickle is a ping every 20 s).
+pub const PROBE_STREAM_SECS: u64 = 300;
+/// Nothing for this long = the way stopped carrying the stream: the server pings every 20 s (stream.py PING), two missed
+/// pings plus a margin. The read timeout of the hold's connection; no overall timeout - it would cap the hold (stream.rs).
+pub const PROBE_STREAM_GAP: Duration = Duration::from_secs(45);
+
+/// Hold an open stream answer for `hold`, reading its lines as they come. Ok when data kept coming the whole time; a read
+/// that stops on the way (a gap over the reader's timeout, a reset) or an answer that ends before `hold` is the way cutting
+/// the stream - Err says after how long. A stop after the hold window has passed is no failure: the stream was carried.
+fn hold_stream(mut r: impl std::io::BufRead, hold: Duration) -> Result<(), String> {
+    let t = Instant::now();
+    let mut line = String::new();
+    loop {
+        if t.elapsed() >= hold { return Ok(()); }
+        line.clear();
+        match r.read_line(&mut line) {
+            Ok(0) => return Err(format!("read: closed after {} s", t.elapsed().as_secs())),
+            Ok(_) => {}
+            Err(e) => {
+                if t.elapsed() >= hold { return Ok(()); }
+                return Err(format!("read: stopped after {} s ({e})", t.elapsed().as_secs()));
+            }
+        }
+    }
+}
+
+/// The same traffic as the data: the host's real SSE stream (the headers of stream.rs), held open for `hold`.
+/// 503 = the server is full but the way works (stream.py answers it at once): an answer, not a cut.
+fn probe_stream(h: &Host, hold: Duration) -> Result<(), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(PROBE_STREAM_GAP)
+        .user_agent(concat!("EliteLauncher/", env!("CARGO_PKG_VERSION"), " reach"))
+        .try_proxy_from_env(true)
+        .build();
+    let r = match agent.get(&format!("{}/ladder/api/c/stream?after=", h.origin))
+        .set("Accept", "text/event-stream").set("Accept-Encoding", "identity").set("X-State", "menu").call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(503, _)) => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    hold_stream(std::io::BufReader::new(r.into_reader()), hold)
+}
+
+/// The hosts whose stream a hold of this check is still reading (one hold per host: checks may overlap after a failure).
+static HOLDING: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// After the fast read: hold the real stream on every API host that answered and is not set aside already. A host whose
+/// stream the way cuts is set aside (the mark of 1.6.19: after every host that answers, for SET_ASIDE_SECS) - the failover
+/// the short read alone could not see. Skipped while the game runs: the line is the match's, and the live stream's own
+/// cuts still set aside (stream.rs).
+fn validate_streams() {
+    if GAME_RUNNING.load(Ordering::SeqCst) { return; }
+    let hosts: Vec<Host> = {
+        let s = ST.lock().unwrap();
+        let t = now();
+        s.hosts.iter().filter(|h| h.api)
+            .filter(|h| s.list.iter().any(|p| p.base == h.origin && p.ms.is_some() && !p.aside_at(t)))
+            .cloned().collect()
+    };
+    for h in hosts {
+        {
+            let mut holding = HOLDING.lock().unwrap();
+            if holding.iter().any(|o| *o == h.origin) { continue; }
+            holding.push(h.origin.clone());
+        }
+        std::thread::spawn(move || {
+            let r = probe_stream(&h, Duration::from_secs(PROBE_STREAM_SECS));
+            HOLDING.lock().unwrap().retain(|o| *o != h.origin);
+            if let Err(e) = r {
+                set_aside(&h.origin, &format!("the check's stream {}", e.strip_prefix("read: ").unwrap_or(&e)));
+            }
+        });
+    }
+}
+
+/// Check every host at once; the new order is kept, then the answering API hosts hold the real stream (validate_streams).
 pub fn check() {
     let started = now();
     LAST.store(started, Ordering::SeqCst);
@@ -419,6 +503,7 @@ pub fn check() {
     let got: Vec<Probe> = handles.into_iter().filter_map(|h| h.join().ok()).collect();
     keep(got, started);
     refresh_active("the check of our hosts");
+    validate_streams();
 }
 
 /// A check's results become the order: the set-aside marks kept, and a host a real request lost since the check `started` stays
@@ -717,6 +802,89 @@ mod tests {
         let h = |api, store: &str| Host { origin: "https://h".into(), store: store.into(), api };
         assert_eq!(probe_url(&h(true, "https://h/s/")), "https://h/ladder/api/c/msgs?room=all&after=0&limit=120");
         assert_eq!(probe_url(&h(false, "https://h/s/")), "https://h/s/launcher.json");
+    }
+
+    /// A reader of ping lines: `n` lines with `pause` before each read, then the way stops (a read error, as the read
+    /// timeout of a cut stream) or the answer ends (EOF).
+    struct Pings { n: usize, end: bool, pause: Duration }
+    impl std::io::Read for Pings {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.pause);
+            if self.n == 0 { return if self.end { Ok(0) } else { Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")) }; }
+            self.n -= 1;
+            let l = b": ping\n";
+            let k = b.len().min(l.len());
+            b[..k].copy_from_slice(&l[..k]);
+            Ok(k)
+        }
+    }
+    #[test]
+    fn the_hold_reads_the_stream_for_its_whole_window() {
+        // data keeps coming: the hold passes (a ping every 5 ms stands in for the server's 20 s)
+        assert_eq!(hold_stream(std::io::BufReader::new(Pings { n: 1000, end: false, pause: Duration::from_millis(5) }), Duration::from_millis(60)), Ok(()));
+        // the way stops mid-hold: no answer however much came before it
+        let e = hold_stream(std::io::BufReader::new(Pings { n: 3, end: false, pause: Duration::ZERO }), Duration::from_secs(3600)).unwrap_err();
+        assert!(e.starts_with("read: stopped after"), "{e}");
+        // the answer ends before the hold: a host that closes the stream at once carries no chat
+        let e = hold_stream(std::io::BufReader::new(Pings { n: 3, end: true, pause: Duration::ZERO }), Duration::from_secs(3600)).unwrap_err();
+        assert!(e.starts_with("read: closed after"), "{e}");
+        // nothing came at all (a proxy holding the body back): the read timeout is a cut
+        let e = hold_stream(std::io::BufReader::new(Pings { n: 0, end: false, pause: Duration::ZERO }), Duration::from_secs(3600)).unwrap_err();
+        assert!(e.starts_with("read: stopped after 0 s"), "{e}");
+        // a stop after the window has passed: the stream was carried for the whole hold - no failure
+        assert_eq!(hold_stream(std::io::BufReader::new(Pings { n: 0, end: false, pause: Duration::from_millis(80) }), Duration::from_millis(50)), Ok(()));
+    }
+
+    /// The check's second stage against a local server: one host's stream is cut mid-hold (a DPI), the other's pings on.
+    /// The cut host is set aside and the active one moves to the host whose stream lives - the failover of owner 04.12.2026.
+    #[test]
+    fn a_cut_check_stream_sets_the_host_aside_and_the_failover_moves() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let _g = setup();
+        let cut = TcpListener::bind("127.0.0.1:0").unwrap();
+        let good = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (cut_o, good_o) = (format!("http://{}", cut.local_addr().unwrap()), format!("http://{}", good.local_addr().unwrap()));
+        let serve = |l: TcpListener, cut_it: bool| std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { break };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut head = Vec::new(); let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") { if s.read(&mut b).unwrap_or(0) == 0 { break; } head.push(b[0]); }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+                let frame = |s: &mut std::net::TcpStream, d: &str| {
+                    s.write_all(format!("{:x}\r\n{}\r\n", d.len(), d).as_bytes()).and_then(|_| s.flush()).is_ok()
+                };
+                frame(&mut s, "event: online\ndata: {\"users\":{}}\n\n");
+                if cut_it {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let _ = s.shutdown(std::net::Shutdown::Both);   // the way dies: the connection gone mid-stream
+                } else {
+                    for _ in 0..40 { std::thread::sleep(Duration::from_millis(50)); if !frame(&mut s, ": ping\n\n") { break; } }
+                }
+                break;
+            }
+        });
+        let h1 = serve(cut, true); let h2 = serve(good, false);
+        let hc = Host { origin: cut_o.clone(), api: true, ..Default::default() };
+        let hg = Host { origin: good_o.clone(), api: true, ..Default::default() };
+        // the cut host's stream dies mid-hold; the good host carries it for the whole window
+        let e = probe_stream(&hc, Duration::from_millis(800)).unwrap_err();
+        assert!(e.starts_with("read: "), "{e}");
+        assert_eq!(probe_stream(&hg, Duration::from_millis(800)), Ok(()));
+        let _ = h1.join(); let _ = h2.join();
+        // the failover: both answered the fast read, the cut one was fastest - the hold's cut sets it aside, the next host is active
+        configure(&v(&[&cut_o, &good_o]), &[], Some(""));
+        keep_now(vec![pr(&cut_o, Some(40)), pr(&good_o, Some(90))]);
+        refresh_active("check");
+        assert_eq!(active(), cut_o);
+        assert!(set_aside(&cut_o, &format!("the check's stream {}", e.strip_prefix("read: ").unwrap_or(&e))));
+        assert_eq!(active(), good_o, "the stream and the API go to the host whose stream lives");
+        assert_eq!(api_hosts(), v(&[&good_o, &cut_o]));
+        // the next fast check: the cut host answers again (the DPI lets the short read through) - the mark stays
+        keep_now(vec![pr(&cut_o, Some(30)), pr(&good_o, Some(95))]);
+        refresh_active("check");
+        assert_eq!(active(), good_o);
     }
 
     #[test]
